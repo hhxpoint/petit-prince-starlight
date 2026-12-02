@@ -36,7 +36,16 @@ import { softPuff, starSprite } from './textures';
 
 const UP = new Vector3(0, 1, 0);
 
-export type LandmarkKind = 'rose' | 'baobab' | 'volcano' | 'lamp' | 'fox';
+export type LandmarkKind =
+  | 'rose'
+  | 'baobab'
+  | 'volcano'
+  | 'lamp'
+  | 'fox'
+  | 'lamplighter'
+  | 'merchant'
+  | 'king'
+  | 'relic';
 
 export interface LandmarkTarget {
   id: string;
@@ -213,6 +222,7 @@ export class Landmarks {
   private petalBaseScale = 1;
   private waterPulse = 0;
   private roseGlow: Sprite | null = null;
+  private roseMemoryLights: Sprite[] = [];
   private wateringCan = new Group();
   private volcanoSmoke: SmokePlume[] = [];
   private volcanoGlow: MeshStandardMaterial[] = [];
@@ -396,6 +406,23 @@ export class Landmarks {
     glow.scale.setScalar(2.1);
     root.add(glow);
     this.roseGlow = glow;
+
+    const memoryColors = ['#91c6d3', '#ffd18a', '#c7a4d8'];
+    for (let i = 0; i < 3; i++) {
+      const memory = new Sprite(new SpriteMaterial({
+        map: softPuff(),
+        color: new Color(memoryColors[i]),
+        transparent: true,
+        opacity: 0.42,
+        depthWrite: false,
+        blending: AdditiveBlending,
+      }));
+      memory.position.set(Math.cos(i * 2.1) * 0.9, 1.35, Math.sin(i * 2.1) * 0.9);
+      memory.scale.setScalar(0.5);
+      memory.visible = false;
+      root.add(memory);
+      this.roseMemoryLights.push(memory);
+    }
 
     this.buildWateringCan();
     this.wateringCan.position.set(1.54, 0.11, 0.48);
@@ -788,7 +815,8 @@ export class Landmarks {
     this.time = time;
     this.progress = progress;
     const water = clamp(progress.water / 3);
-    const bloomTarget = 0.58 + water * 0.42 + (progress.finished ? 0.08 : 0);
+    const roseMemories = progress.roseMemories ?? [];
+    const bloomTarget = 0.58 + water * 0.42 + (progress.finished ? 0.08 : 0) + roseMemories.length * 0.02;
     this.petalBaseScale += (bloomTarget - this.petalBaseScale) * (1 - Math.exp(-dt * 1.6));
     const breath = 1 + Math.sin(time * 1.1) * 0.012;
     this.roseBloom.scale.setScalar(this.petalBaseScale * breath * 1.32);
@@ -804,6 +832,16 @@ export class Landmarks {
     const finishedK = progress.finished ? 1 : 0;
     this.cloche.position.y += ((finishedK ? 0.7 : 0) - this.cloche.position.y) * (1 - Math.exp(-dt * 0.8));
     this.clocheMat.opacity += ((finishedK ? 0.015 : 0.1) - this.clocheMat.opacity) * (1 - Math.exp(-dt * 0.8));
+    for (let i = 0; i < this.roseMemoryLights.length; i++) {
+      const memory = this.roseMemoryLights[i];
+      const has = i < roseMemories.length;
+      memory.visible = has;
+      if (!has) continue;
+      const a = time * 0.22 + i * 2.1;
+      memory.position.set(Math.cos(a) * 0.9, 1.35 + Math.sin(time * 0.8 + i) * 0.12, Math.sin(a) * 0.9);
+      memory.scale.setScalar(0.5 + Math.sin(time * 1.4 + i) * 0.04);
+      (memory.material as SpriteMaterial).opacity = 0.34 + Math.sin(time * 1.2 + i) * 0.05;
+    }
     for (let i = 0; i < this.roses.length; i++) {
       const petal = this.roses[i];
       petal.rotation.z = Math.sin(time * 0.7 + i) * 0.02;

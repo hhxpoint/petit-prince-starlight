@@ -1,18 +1,53 @@
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 export const WATER_TARGET = 3;
 export const BAOBAB_TARGET = 5;
 export const VENT_TARGET = 2;
 export const STAR_TARGET = 4;
 export const DAY_LENGTH_SECONDS = 360;
+export const MERCHANT_TARGET = 3;
+export const KING_TARGET = 3;
+export const MEMORY_TARGET = 3;
 
 export type QualityMode = 'auto' | 'high' | 'balanced' | 'low';
+export type PlanetId = 'b612' | 'lamplighter' | 'merchant' | 'king';
+
+export const PLANET_IDS: PlanetId[] = ['b612', 'lamplighter', 'merchant', 'king'];
+export const STORY_PLANET_IDS: Exclude<PlanetId, 'b612'>[] = ['lamplighter', 'merchant', 'king'];
+
+export const isPlanetId = (value: unknown): value is PlanetId =>
+  typeof value === 'string' && (PLANET_IDS as string[]).includes(value);
+
+export interface LamplighterProgress {
+  met: boolean;
+  lit: boolean;
+}
+
+export interface MerchantProgress {
+  met: boolean;
+  counted: number;
+}
+
+export interface KingProgress {
+  met: boolean;
+  commands: number;
+}
 
 export interface Progress {
+  /** B-612 */
   water: number;
   baobabs: number;
   vents: number;
   lamp: boolean;
   fox: boolean;
+  b612Complete: boolean;
+  /** Chapters */
+  lamplighter: LamplighterProgress;
+  merchant: MerchantProgress;
+  king: KingProgress;
+  roseMemories: PlanetId[];
+  foxMemories: PlanetId[];
+  travelUnlocked: boolean;
+  /** The final bloom has happened. */
   finished: boolean;
 }
 
@@ -26,6 +61,7 @@ export interface GameState {
   version: number;
   started: boolean;
   introSeen: boolean;
+  currentPlanet: PlanetId;
   progress: Progress;
   timeOfDay: number;
   playSeconds: number;
@@ -39,6 +75,13 @@ export const createProgress = (): Progress => ({
   vents: 0,
   lamp: false,
   fox: false,
+  b612Complete: false,
+  lamplighter: { met: false, lit: false },
+  merchant: { met: false, counted: 0 },
+  king: { met: false, commands: 0 },
+  roseMemories: [],
+  foxMemories: [],
+  travelUnlocked: false,
   finished: false,
 });
 
@@ -46,6 +89,7 @@ export const createState = (): GameState => ({
   version: SAVE_VERSION,
   started: false,
   introSeen: false,
+  currentPlanet: 'b612',
   progress: createProgress(),
   timeOfDay: 0.71,
   playSeconds: 0,
@@ -57,14 +101,18 @@ export const createState = (): GameState => ({
   },
 });
 
+/** B-612's four lights. */
 export const starlightOf = (progress: Progress): number =>
   (progress.water >= WATER_TARGET ? 1 : 0) +
   (progress.baobabs >= BAOBAB_TARGET ? 1 : 0) +
   (progress.vents >= VENT_TARGET ? 1 : 0) +
   (progress.lamp ? 1 : 0);
 
-export const canFinish = (progress: Progress): boolean =>
-  !progress.finished && starlightOf(progress) >= STAR_TARGET;
+export const b612Ready = (progress: Progress): boolean =>
+  !progress.b612Complete && starlightOf(progress) >= STAR_TARGET;
+
+/** Kept for older callers/tests: B-612 is ready to say goodbye. */
+export const canFinish = (progress: Progress): boolean => b612Ready(progress);
 
 export const isComplete = (progress: Progress): boolean => progress.finished;
 
@@ -88,10 +136,44 @@ export const lightLamp = (progress: Progress, night: boolean): Progress =>
 
 export const meetFox = (progress: Progress): Progress => ({ ...progress, fox: true });
 
-export const finishJourney = (progress: Progress): Progress =>
-  canFinish(progress) ? { ...progress, finished: true } : progress;
+export const completeB612 = (progress: Progress): Progress =>
+  b612Ready(progress) || progress.b612Complete
+    ? { ...progress, b612Complete: true, travelUnlocked: true }
+    : progress;
 
-/** 00:00 = 0, 24:00 = 1. Start at 16:27. */
+/** Add one of the three interplanetary memories. */
+export const addRoseMemory = (progress: Progress, planet: PlanetId): Progress => {
+  if (planet === 'b612') return progress;
+  if (progress.roseMemories.includes(planet)) return progress;
+  return {
+    ...progress,
+    roseMemories: [...progress.roseMemories, planet].slice(0, MEMORY_TARGET),
+  };
+};
+
+export const addFoxMemory = (progress: Progress, planet: PlanetId): Progress => {
+  if (planet === 'b612') return progress;
+  if (progress.foxMemories.includes(planet)) return progress;
+  return {
+    ...progress,
+    foxMemories: [...progress.foxMemories, planet].slice(0, MEMORY_TARGET),
+  };
+};
+
+export const chapterCompleted = (progress: Progress, planet: PlanetId): boolean => {
+  if (planet === 'b612') return progress.b612Complete;
+  if (planet === 'lamplighter') return progress.lamplighter.lit;
+  if (planet === 'merchant') return progress.merchant.counted >= MERCHANT_TARGET && progress.merchant.met && progress.roseMemories.includes('merchant');
+  return progress.king.commands >= KING_TARGET && progress.roseMemories.includes('king');
+};
+
+export const finalReady = (progress: Progress): boolean =>
+  !progress.finished && progress.b612Complete && progress.roseMemories.length >= MEMORY_TARGET;
+
+export const finishJourney = (progress: Progress): Progress =>
+  finalReady(progress) ? { ...progress, finished: true } : progress;
+
+/** 00:00 = 0, 24:00 = 1. */
 export const hourOf = (timeOfDay: number): number => (((timeOfDay % 1) + 1) % 1) * 24;
 
 export const formatClock = (timeOfDay: number): string => {
@@ -123,7 +205,7 @@ export const sunElevation = (timeOfDay: number): number => {
 };
 
 export interface TaskView {
-  id: 'water' | 'baobabs' | 'vents' | 'lamp' | 'fox';
+  id: string;
   label: string;
   detail: string;
   count: number;
@@ -179,7 +261,12 @@ export const tasksFor = (progress: Progress, night: boolean): TaskView[] => [
 ];
 
 export const currentObjective = (progress: Progress, night: boolean): string => {
-  if (canFinish(progress)) return '回到玫瑰身边，把星光交给她';
+  if (finalReady(progress)) return '回到玫瑰身边，把三颗星球的故事交给她';
+  if (progress.b612Complete) {
+    return progress.roseMemories.length >= MEMORY_TARGET
+      ? '回到 B-612，让玫瑰听见整个宇宙'
+      : '打开星图，去拜访另外三颗星球';
+  }
   if (progress.water < WATER_TARGET) return '去玫瑰园，照料那朵玫瑰';
   if (progress.baobabs < BAOBAB_TARGET) return '找到猴面包树的幼苗，把它们拔掉';
   if (progress.vents < VENT_TARGET) return '清理火山口，让星球好好呼吸';
@@ -196,3 +283,6 @@ export const progressPercent = (progress: Progress): number =>
       STAR_TARGET) *
       100,
   );
+
+export const memoryPercent = (progress: Progress): number =>
+  Math.round((progress.roseMemories.length / MEMORY_TARGET) * 100);

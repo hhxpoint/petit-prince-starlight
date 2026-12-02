@@ -17,18 +17,34 @@ import { AudioDirector } from '../core/audio';
 import { clamp } from '../core/math';
 import type { GamePlatform, PointerInput } from '../platform/types';
 import { PostPipeline } from '../render/post';
-import { Hud, type HudPhase, type HudState, type HudOverlay } from '../ui/hud';
+import { Hud, type HudMapState, type HudPhase, type HudState, type HudOverlay } from '../ui/hud';
 import {
   BAOBAB_INTRO,
   BAOBAB_LINES,
+  CHAPTER_ARRIVAL,
+  DEPARTURE_LINES,
   ENDING_LINES,
   FINAL_LOCKED_LINE,
+  FINAL_ENDING_LINES,
   FOX_MEET_LINES,
   FOX_TAMED_LINES,
+  FOX_MEMORY_LINES,
   INTRO_LINES,
+  KING_AFTER,
+  KING_COMPLETE,
+  KING_MEET,
+  KING_SUNDIAL,
+  LAMPLIGHTER_AFTER,
+  LAMPLIGHTER_LIGHT,
+  LAMPLIGHTER_MEET,
   LAMP_DAY_LINES,
   LAMP_LINES,
   LAMP_WAIT_LINE,
+  MERCHANT_AFTER,
+  MERCHANT_COMPLETE,
+  MERCHANT_COUNT_LINES,
+  MERCHANT_MEET,
+  ROSE_WAITING_LINES,
   ROSE_WATER_LINES,
   VENT_INTRO,
   VENT_LINES,
@@ -36,40 +52,55 @@ import {
 } from './narrative';
 import {
   BAOBAB_TARGET,
+  DAY_LENGTH_SECONDS,
+  KING_TARGET,
+  MERCHANT_TARGET,
+  MEMORY_TARGET,
+  createProgress,
   VENT_TARGET,
   WATER_TARGET,
   addBaobab,
+  addFoxMemory,
+  addRoseMemory,
   addVent,
   addWater,
-  canFinish,
+  b612Ready,
+  chapterCompleted,
+  completeB612,
   createState,
-  currentObjective,
   daySegment,
+  finalReady,
   finishJourney,
   formatClock,
   hourOf as hourOfState,
   isNightTime,
-} from './progress';
-import {
-  DAY_LENGTH_SECONDS,
-  createProgress,
   meetFox,
   starlightOf,
   sunElevation,
-  tasksFor,
   lightLamp,
   type GameState,
+  type PlanetId,
   type QualityMode,
 } from './progress';
+import {
+  STAR_MAP_ORDER,
+  activeTime,
+  b612Resource,
+  chapterObjective,
+  chapterTasks,
+  planetMeta,
+  resourceFor,
+} from './planets';
 import { clearSave, hasProgress, loadState, saveState } from './save';
 import { PLACES, PLANET_RADIUS, slerpDir, tangentBasis } from '../world/layout';
 import { isPondWater, surfacePointAt, surfaceRadiusAt, terrainNormalAt } from '../world/terrain';
 import { Sky } from '../world/sky';
 import { PlanetWorld } from '../world/planet';
-import { Landmarks, type LandmarkTarget } from '../world/landmarks';
+import { Landmarks, SparkMarker, type LandmarkTarget } from '../world/landmarks';
 import { DriftingPetals, Fireflies, PondMist, SparkBurst } from '../world/particles';
-import { Prince, characterOrient } from '../world/characters';
+import { Fox, Prince, characterOrient } from '../world/characters';
 import { qualityTier } from '../world/materials';
+import { StoryPlanet } from '../world/storyPlanet';
 
 type Phase = 'title' | 'playing' | 'dialogue' | 'ending';
 type CameraMode = 'title' | 'play' | 'ending';
@@ -103,6 +134,13 @@ export class Game {
   private readonly sky: Sky;
   private readonly planet: PlanetWorld;
   private readonly landmarks: Landmarks;
+  private storyPlanet: StoryPlanet | null = null;
+  private activePlanet: PlanetId = 'b612';
+  private readonly spaceFox: Fox;
+  private readonly spaceFoxTarget: LandmarkTarget;
+  private readonly spaceFoxDir = new Vector3();
+  private readonly spaceFoxFacing = new Vector3(0, 0, 1);
+  private travel: { target: PlanetId; elapsed: number; switched: boolean } | null = null;
   private readonly prince: Prince;
   private readonly fireflies: Fireflies;
   private readonly petals: DriftingPetals;
@@ -247,6 +285,21 @@ export class Game {
     this.scene.add(this.planet.group);
     this.landmarks = new Landmarks();
     this.scene.add(this.landmarks.group);
+    this.spaceFox = new Fox();
+    this.spaceFox.group.visible = false;
+    this.scene.add(this.spaceFox.group);
+    const foxMarker = new SparkMarker('#ecc58c', 1.45, 0.8);
+    this.spaceFox.group.add(foxMarker.group);
+    this.spaceFoxTarget = {
+      id: 'fox-memory',
+      kind: 'fox',
+      index: 0,
+      root: this.spaceFox.group,
+      marker: foxMarker,
+      radius: 2.1,
+      baseLabel: '听狐狸说',
+      active: false,
+    };
     this.prince = new Prince();
     this.scene.add(this.prince.group);
     this.fireflies = new Fireflies(this.scene);
@@ -303,6 +356,7 @@ export class Game {
     this.hud.dispose();
     this.post.dispose();
     this.planet.dispose();
+    this.storyPlanet?.dispose();
     this.renderer.dispose();
     this.audio.suspend();
   }
@@ -404,21 +458,107 @@ export class Game {
   }
 
   private resetPlayer(): void {
-    this.playerDir.copy(PLACES.start.dir);
-    const towardRose = PLACES.rose.dir.clone().sub(this.playerDir).projectOnPlane(this.playerDir).normalize();
-    if (towardRose.lengthSq() < 0.001) towardRose.set(0, 0, 1);
-    this.facing.copy(towardRose);
+    if (this.activePlanet === 'b612') {
+      this.playerDir.copy(PLACES.start.dir);
+      const towardRose = PLACES.rose.dir.clone().sub(this.playerDir).projectOnPlane(this.playerDir).normalize();
+      if (towardRose.lengthSq() < 0.001) towardRose.set(0, 0, 1);
+      this.facing.copy(towardRose);
+      this.foxDir.copy(PLACES.fox.dir);
+      this.foxFacing.copy(PLACES.fox.dir).cross(UP).normalize();
+    } else {
+      const story = this.storyPlanet;
+      if (!story) return;
+      this.playerDir.copy(story.startDir);
+      this.facing.copy(story.startFacing);
+      const { east } = tangentBasis(this.playerDir);
+      this.spaceFoxDir.copy(this.playerDir).addScaledVector(east, -0.55 / story.radius).normalize();
+      this.spaceFoxFacing.copy(this.playerDir).sub(this.spaceFoxDir).projectOnPlane(this.spaceFoxDir).normalize();
+    }
     const { north, east } = tangentBasis(this.playerDir);
-    this.cameraYaw = Math.atan2(towardRose.dot(east), towardRose.dot(north)) + 0.24;
-    this.cameraPitch = 0.58;
-    this.cameraDistance = 12.2;
-    this.playerPos.copy(surfacePointAt(this.playerDir, 0.02));
+    this.cameraYaw = Math.atan2(this.facing.dot(east), this.facing.dot(north)) + 0.24;
+    this.cameraPitch = this.activePlanet === 'b612' ? 0.58 : 0.52;
+    this.cameraDistance = this.activePlanet === 'b612' ? 12.2 : 10.6;
+    this.playerPos.copy(this.activeSurfacePointAt(this.playerDir, 0.02));
+    this.prince.setTransform(this.playerPos, this.playerDir, this.facing);
     this.grounded = true;
     this.altitude = 0;
     this.verticalVelocity = 0;
     this.speed = 0;
-    this.foxDir.copy(PLACES.fox.dir);
-    this.foxFacing.copy(PLACES.fox.dir).cross(UP).normalize();
+  }
+
+  private activeSurfacePointAt(dir: Vector3, lift = 0): Vector3 {
+    if (this.activePlanet === 'b612') return surfacePointAt(dir, lift);
+    return this.storyPlanet?.surfacePointAt(dir, lift) ?? new Vector3();
+  }
+
+  private activeSurfaceRadiusAt(dir: Vector3): number {
+    if (this.activePlanet === 'b612') return surfaceRadiusAt(dir);
+    return this.storyPlanet?.surfaceRadiusAt(dir) ?? PLANET_RADIUS;
+  }
+
+  private activeNormalAt(dir: Vector3): Vector3 {
+    if (this.activePlanet === 'b612') return terrainNormalAt(dir);
+    return this.storyPlanet?.normalAt(dir) ?? dir.clone();
+  }
+
+  private activeBlocked(dir: Vector3): boolean {
+    if (this.activePlanet === 'b612') return isPondWater(dir);
+    return this.storyPlanet?.isBlocked(dir) ?? false;
+  }
+
+  private activeTargets(): LandmarkTarget[] {
+    if (this.activePlanet === 'b612') return this.landmarks.targets;
+    const targets = this.storyPlanet ? [...this.storyPlanet.targets] : [];
+    if (
+      this.storyPlanet &&
+      this.state.progress.fox &&
+      chapterCompleted(this.state.progress, this.activePlanet) &&
+      !this.state.progress.foxMemories.includes(this.activePlanet as Exclude<PlanetId, 'b612'>)
+    ) {
+      this.spaceFoxTarget.active = true;
+      targets.push(this.spaceFoxTarget);
+    } else {
+      this.spaceFoxTarget.active = false;
+    }
+    return targets;
+  }
+
+  private activeClock(): number {
+    return activeTime(this.state);
+  }
+
+  private enterPlanet(id: PlanetId, placeAtStart = true): void {
+    this.activePlanet = id;
+    this.state.currentPlanet = id;
+    if (!this.state.visits.includes(id)) this.state.visits.push(id);
+    const isB612 = id === 'b612';
+    this.planet.group.visible = isB612;
+    this.landmarks.group.visible = isB612;
+    this.fireflies.points.visible = isB612;
+    this.petals.points.visible = isB612;
+    this.mist.mesh.visible = isB612;
+    if (isB612) {
+      if (this.storyPlanet) this.storyPlanet.group.visible = false;
+    } else {
+      if (!this.storyPlanet || this.storyPlanet.id !== id) {
+        if (this.storyPlanet) {
+          this.scene.remove(this.storyPlanet.group);
+          this.storyPlanet.dispose();
+        }
+        this.storyPlanet = new StoryPlanet(id, this.quality, this.state.progress);
+        this.scene.add(this.storyPlanet.group);
+      }
+      this.storyPlanet.group.visible = true;
+    }
+    this.spaceFox.group.visible = !isB612 && this.state.progress.fox;
+    this.spaceFoxTarget.marker.setVisible(false);
+    if (placeAtStart) this.resetPlayer();
+    this.cameraInitialized = false;
+    this.transition = this.instant ? 0 : 2.4;
+    this.lastNight = isNightTime(this.activeClock());
+    this.lastMinute = -1;
+    this.updatePromptHud(true);
+    this.refreshHud(true);
   }
 
   private placeFoxNearPlayer(): void {
@@ -441,14 +581,14 @@ export class Game {
     this.phase = 'playing';
     this.renderer.toneMappingExposure = 1.0;
     this.cameraMode = 'play';
-    this.transition = this.instant ? 0 : 2.7;
     this.photo = false;
     this.overlay = null;
-    this.resetPlayer();
-    if (this.state.progress.fox) this.placeFoxNearPlayer();
     this.state.timeOfDay = clamp(this.state.timeOfDay, 0, 0.9999);
+    this.enterPlanet(this.state.currentPlanet, true);
+    if (this.state.currentPlanet === 'b612' && this.state.progress.fox) this.placeFoxNearPlayer();
+    this.transition = this.instant ? 0 : 2.7;
     this.lastMinute = -1;
-    this.lastNight = isNightTime(this.state.timeOfDay);
+    this.lastNight = isNightTime(this.activeClock());
     this.cameraInitialized = false;
     this.refreshHud(true);
     this.hud.update({ hasSave: true, phase: 'playing', overlay: null, photo: false });
@@ -456,7 +596,12 @@ export class Game {
     if (this.state.settings.sound) void this.audio.start();
     this.saveGame();
     if (this.state.progress.finished) {
+      this.enterPlanet('b612', true);
       this.enterEnding(false);
+      return;
+    }
+    if (this.state.currentPlanet !== 'b612') {
+      this.updatePromptHud(true);
       return;
     }
     if (this.state.introSeen || silent) {
@@ -482,8 +627,13 @@ export class Game {
 
   private refreshHud(force = false): void {
     const night = this.nightAmount > 0.55;
-    const tasks = tasksFor(this.state.progress, night);
-    const starlight = starlightOf(this.state.progress);
+    const planet = this.activePlanet;
+    const meta = planetMeta(planet);
+    const tasks = chapterTasks(this.state.progress, planet, night);
+    const resource = planet === 'b612' && !this.state.progress.b612Complete
+      ? b612Resource(this.state.progress)
+      : resourceFor(this.state.progress);
+    const clock = this.activeClock();
     const hudState: Partial<HudState> = {
       phase: this.currentPhaseHud(),
       overlay: this.overlay,
@@ -491,20 +641,37 @@ export class Game {
       quality: QUALITY_LABEL[this.qualityMode],
       sound: this.state.settings.sound,
       touch: this.platform.isTouch,
-      clock: formatClock(this.state.timeOfDay),
-      segment: daySegment(this.state.timeOfDay),
-      objective: this.state.progress.finished ? '星球安静下来了。四处走走，看看晚霞。' : currentObjective(this.state.progress, night),
+      clock: formatClock(clock),
+      segment: daySegment(clock),
+      planetName: meta.asteroid,
+      planetSubtitle: meta.epithet,
+      objective: this.state.progress.finished
+        ? '星球安静下来了。四处走走，看看晚霞。'
+        : chapterObjective(this.state.progress, planet, night),
       tasks,
-      starlight,
-      maxStarlight: 4,
+      resourceLabel: resource.label,
+      starlight: resource.value,
+      maxStarlight: resource.max,
+      mapAvailable: this.state.progress.travelUnlocked,
+      map: this.state.progress.travelUnlocked ? this.mapView() : null,
+      travel: this.travel
+        ? {
+            name: planetMeta(this.travel.target).name,
+            epithet: planetMeta(this.travel.target).epithet,
+            color: planetMeta(this.travel.target).color,
+            progress: 0,
+          }
+        : null,
       joystick: { active: this.joystickActive, dx: this.joystick.x, dy: this.joystick.y },
       photo: this.photo,
       canPostcard: this.platform.kind !== 'wechat' && this.state.progress.finished,
       ending: this.state.progress.finished
         ? {
             minutes: Math.max(1, Math.round(this.state.playSeconds / 60)),
-            fox: this.state.progress.fox,
-            percent: Math.min(100, starlight * 25),
+            fox: this.state.progress.fox || this.state.progress.foxMemories.length > 0,
+            percent: Math.min(100, Math.round((this.state.progress.roseMemories.length / MEMORY_TARGET) * 100)),
+            memories: this.state.progress.roseMemories.length,
+            foxCount: this.state.progress.foxMemories.length,
           }
         : null,
     };
@@ -516,7 +683,108 @@ export class Game {
     }
     this.hud.update(hudState);
     void force;
-    void starlight;
+  }
+
+  private mapView(): HudMapState {
+    return {
+      planets: STAR_MAP_ORDER.map((id) => {
+        const meta = planetMeta(id);
+        return {
+          id,
+          name: meta.shortName,
+          title: meta.name,
+          epithet: meta.epithet,
+          color: meta.color,
+          accent: meta.accent,
+          current: id === this.activePlanet,
+          complete:
+            id === 'b612'
+              ? this.state.progress.b612Complete
+              : this.state.progress.roseMemories.includes(id),
+          visited: id === this.activePlanet || this.state.visits.includes(id),
+        };
+      }),
+      memories: this.state.progress.roseMemories.length,
+      fox: this.state.progress.foxMemories.length,
+    };
+  }
+
+  private openStarMap(): void {
+    if (!this.state.progress.travelUnlocked) {
+      this.showToast('先替玫瑰把四束星光带回来。');
+      return;
+    }
+    if (this.phase !== 'playing' || this.photo || this.travel) return;
+    this.toggleOverlay('map');
+  }
+
+  private startTravel(target: PlanetId): void {
+    if (!this.state.progress.travelUnlocked || this.travel) return;
+    if (target === this.activePlanet) {
+      this.toggleOverlay(null);
+      return;
+    }
+    this.overlay = null;
+    this.photo = false;
+    this.travel = { target, elapsed: 0, switched: false };
+    this.stopJoystick();
+    this.currentTarget = null;
+    this.promptSignature = '';
+    this.audio.chime(740, 0.035, 2.0);
+    this.hud.update({
+      overlay: null,
+      prompt: null,
+      photo: false,
+      travel: {
+        name: planetMeta(target).name,
+        epithet: planetMeta(target).epithet,
+        color: planetMeta(target).color,
+        progress: 0,
+      },
+    });
+  }
+
+  private updateTravel(dt: number): void {
+    const travel = this.travel;
+    if (!travel) return;
+    travel.elapsed += dt;
+    const total = 2.15;
+    const progress = clamp(travel.elapsed / total, 0, 1);
+    if (!travel.switched && progress >= 0.52) {
+      travel.switched = true;
+      this.enterPlanet(travel.target, true);
+      this.saveGame();
+    }
+    if (progress >= 1) {
+      const arrived = travel.target;
+      this.travel = null;
+      this.hud.update({ travel: null });
+      if (arrived !== 'b612') {
+        const lines = CHAPTER_ARRIVAL[arrived];
+        this.startDialogue(lines, () => this.openStarMapIfComplete(arrived));
+      } else {
+        this.showToast(
+          this.state.progress.roseMemories.length >= MEMORY_TARGET
+            ? '玫瑰园到了。她一直在等。'
+            : 'B-612 到了。玫瑰还在原来的地方。',
+        );
+      }
+      return;
+    }
+    this.hud.update({
+      travel: {
+        name: planetMeta(travel.target).name,
+        epithet: planetMeta(travel.target).epithet,
+        color: planetMeta(travel.target).color,
+        progress,
+      },
+    });
+  }
+
+  private openStarMapIfComplete(planet: Exclude<PlanetId, 'b612'>): void {
+    if (chapterCompleted(this.state.progress, planet)) {
+      this.showToast('这段故事已经收进星忆。打开星图，去下一颗星球。');
+    }
   }
 
   private dialogueView(): HudState['dialogue'] {
@@ -578,10 +846,18 @@ export class Game {
 
   private promptFor(target: LandmarkTarget | null): { key: string; verb: string; label: string } | null {
     if (!target) return null;
+    if (target.id === 'fox-memory') {
+      return { key: 'E', verb: '坐下', label: '听狐狸说一段记忆' };
+    }
     switch (target.kind) {
       case 'rose':
-        if (canFinish(this.state.progress)) return { key: 'E', verb: '交出', label: '把星光交给玫瑰' };
-        if (this.state.progress.water < WATER_TARGET) return { key: 'E', verb: '浇水', label: '照料玫瑰' };
+        if (!this.state.progress.b612Complete && b612Ready(this.state.progress)) {
+          return { key: 'E', verb: '交出', label: '把四束星光交给玫瑰' };
+        }
+        if (!this.state.progress.b612Complete && this.state.progress.water < WATER_TARGET) {
+          return { key: 'E', verb: '浇水', label: '照料玫瑰' };
+        }
+        if (finalReady(this.state.progress)) return { key: 'E', verb: '交给她', label: '让玫瑰听见整个宇宙' };
         return { key: 'E', verb: '倾听', label: '和玫瑰说说话' };
       case 'baobab':
         return { key: 'E', verb: '拔起', label: '拔掉猴面包树幼苗' };
@@ -592,12 +868,36 @@ export class Game {
           ? { key: 'E', verb: '点亮', label: '替守灯人点灯' }
           : { key: 'E', verb: '等待', label: '等天色暗下来' };
       case 'fox':
-        return { key: 'E', verb: '停下', label: '在狐狸身边坐下' };
+        return this.state.progress.fox
+          ? { key: 'E', verb: '坐下', label: '在狐狸身边坐一会儿' }
+          : { key: 'E', verb: '停下', label: '在狐狸身边坐下' };
+      case 'lamplighter':
+        if (!this.state.progress.lamplighter.met) return { key: 'E', verb: '交谈', label: '和守灯人说话' };
+        if (!this.state.progress.lamplighter.lit) return { key: 'E', verb: '守夜', label: '替他守一次灯' };
+        return { key: 'E', verb: '道别', label: '和守灯人告别' };
+      case 'merchant':
+        if (!this.state.progress.merchant.met) return { key: 'E', verb: '交谈', label: '和商人说话' };
+        if (this.state.progress.merchant.counted >= MERCHANT_TARGET) {
+          return { key: 'E', verb: '交付', label: '告诉商人你数完了' };
+        }
+        return { key: 'E', verb: '交谈', label: '问问这些星星罐' };
+      case 'king':
+        if (!this.state.progress.king.met) return { key: 'E', verb: '觐见', label: '向国王行礼' };
+        if (this.state.progress.king.commands === 1) return { key: 'E', verb: '聆听', label: '听国王的命令' };
+        if (this.state.progress.king.commands === 2) return { key: 'E', verb: '告别', label: '向国王告别' };
+        return { key: 'E', verb: '交谈', label: '和国王说说话' };
+      case 'relic': {
+        if (target.id.startsWith('jar-')) return { key: 'E', verb: '数一数', label: '看看罐里有多少星' };
+        if (target.id === 'great-lamp') return { key: 'E', verb: '点亮', label: '替守灯人点亮大灯' };
+        if (target.id === 'sundial') return { key: 'E', verb: '转动', label: '转动王家日晷' };
+        return { key: 'E', verb: '查看', label: '看看这件旧物' };
+      }
     }
+    return null;
   }
 
   private promptForCurrentTarget(): { key: string; verb: string; label: string } | null {
-    if (this.phase !== 'playing' || this.overlay || this.photo) return null;
+    if (this.phase !== 'playing' || this.overlay || this.photo || this.travel) return null;
     const target = this.findNearestTarget();
     return this.promptFor(target);
   }
@@ -606,7 +906,7 @@ export class Game {
     let nearest: LandmarkTarget | null = null;
     let nearestDistance = Infinity;
     const point = new Vector3();
-    for (const target of this.landmarks.targets) {
+    for (const target of this.activeTargets()) {
       if (!target.active) continue;
       target.root.getWorldPosition(point);
       const distance = point.distanceTo(this.playerPos);
@@ -630,7 +930,7 @@ export class Game {
   }
 
   private handleInteraction(): void {
-    if (this.phase !== 'playing' || this.overlay || this.photo) return;
+    if (this.phase !== 'playing' || this.overlay || this.photo || this.travel) return;
     const target = this.findNearestTarget();
     if (!target) return;
     this.currentTarget = target;
@@ -642,15 +942,39 @@ export class Game {
     target.root.getWorldPosition(origin);
     const up = origin.clone().normalize();
     const effectPos = origin.clone().addScaledVector(up, 0.8);
+    if (this.activePlanet !== 'b612') {
+      this.interactStory(target, effectPos);
+      return;
+    }
     switch (target.kind) {
       case 'rose': {
-        if (canFinish(this.state.progress)) {
-          this.state.progress = finishJourney(this.state.progress);
-          this.audio.ending();
-          this.landmarks.update(0, this.time, this.state.progress, this.nightAmount > 0.55);
-          this.bursts.emit(effectPos, '#ffe2ae', 54, 3.2);
-          this.startDialogue(ENDING_LINES, () => this.enterEnding(true));
+        if (!this.state.progress.b612Complete && b612Ready(this.state.progress)) {
+          this.state.progress = completeB612(this.state.progress);
+          this.audio.success();
+          this.bursts.emit(effectPos, '#ffe2ae', 58, 3.2);
           this.saveGame();
+          this.refreshHud(true);
+          this.startDialogue(DEPARTURE_LINES, () => {
+            this.refreshHud(true);
+            this.openStarMap();
+          });
+          return;
+        }
+        if (this.state.progress.b612Complete) {
+          if (finalReady(this.state.progress)) {
+            this.state.progress = finishJourney(this.state.progress);
+            this.audio.ending();
+            this.bursts.emit(effectPos, '#ffe2ae', 80, 4.0);
+            this.saveGame();
+            const finalLines = this.state.progress.fox
+              ? FINAL_ENDING_LINES
+              : FINAL_ENDING_LINES.filter((line) => line.speaker !== '狐狸');
+            this.startDialogue(finalLines, () => this.enterEnding(true));
+          } else {
+            this.startDialogue(ROSE_WAITING_LINES(MEMORY_TARGET - this.state.progress.roseMemories.length), () =>
+              this.refreshHud(true),
+            );
+          }
           return;
         }
         if (this.state.progress.water < WATER_TARGET) {
@@ -725,7 +1049,13 @@ export class Game {
         return;
       }
       case 'fox': {
-        if (this.state.progress.fox) return;
+        if (this.state.progress.fox) {
+          this.startDialogue(
+            [{ speaker: '狐狸', text: '麦子熟了。你什么时候带我去看别的星球？' }],
+            () => this.refreshHud(true),
+          );
+          return;
+        }
         this.state.progress = meetFox(this.state.progress);
         this.audio.chime(660, 0.05, 2.8);
         this.bursts.emit(effectPos, '#f2c191', 36, 2.4);
@@ -737,6 +1067,180 @@ export class Game {
         });
         return;
       }
+    }
+  }
+
+  private interactStory(target: LandmarkTarget, effectPos: Vector3): void {
+    const planet = this.activePlanet as Exclude<PlanetId, 'b612'>;
+    if (target.id === 'fox-memory') {
+      if (!this.state.progress.fox || this.state.progress.foxMemories.includes(planet)) return;
+      this.state.progress = addFoxMemory(this.state.progress, planet);
+      this.audio.chime(720, 0.04, 2.2);
+      this.bursts.emit(effectPos, '#f3c58f', 22, 1.8);
+      this.saveGame();
+      this.refreshHud(true);
+      this.startDialogue(FOX_MEMORY_LINES[planet], () => this.refreshHud(true));
+      return;
+    }
+
+    if (planet === 'lamplighter') {
+      if (target.kind === 'lamplighter') {
+        if (!this.state.progress.lamplighter.met) {
+          this.state.progress = {
+            ...this.state.progress,
+            lamplighter: { ...this.state.progress.lamplighter, met: true },
+          };
+          this.audio.chime(520, 0.03, 1.4);
+          this.saveGame();
+          this.refreshHud(true);
+          this.startDialogue(LAMPLIGHTER_MEET, () => this.refreshHud(true));
+          return;
+        }
+        if (!this.state.progress.lamplighter.lit) {
+          this.startDialogue(
+            [{ speaker: '守灯人', text: '灯就在山顶。去吧，我在这里看着你。' }],
+            () => this.refreshHud(true),
+          );
+          return;
+        }
+        this.startDialogue(LAMPLIGHTER_AFTER, () => this.refreshHud(true));
+        return;
+      }
+      if (target.id === 'great-lamp') {
+        if (!this.state.progress.lamplighter.met || this.state.progress.lamplighter.lit) return;
+        this.state.progress = {
+          ...this.state.progress,
+          lamplighter: { ...this.state.progress.lamplighter, lit: true },
+        };
+        this.state.progress = addRoseMemory(this.state.progress, planet);
+        this.audio.success();
+        this.bursts.emit(effectPos, '#ffd18a', 64, 3.4);
+        this.saveGame();
+        this.refreshHud(true);
+        this.startDialogue(LAMPLIGHTER_LIGHT, () => {
+          this.refreshHud(true);
+          this.showToast('星忆 · 有人愿意替你守一夜');
+          this.openStarMap();
+        });
+      }
+      return;
+    }
+
+    if (planet === 'merchant') {
+      if (target.kind === 'merchant') {
+        if (!this.state.progress.merchant.met) {
+          this.state.progress = {
+            ...this.state.progress,
+            merchant: { ...this.state.progress.merchant, met: true },
+          };
+          this.audio.chime(610, 0.03, 1.5);
+          this.saveGame();
+          this.refreshHud(true);
+          this.startDialogue(MERCHANT_MEET, () => this.refreshHud(true));
+          return;
+        }
+        if (this.state.progress.merchant.counted < MERCHANT_TARGET) {
+          this.startDialogue(
+            [{ speaker: '商人', text: '别急，账本不会跑。先把三只罐子数完。' }],
+            () => this.refreshHud(true),
+          );
+          return;
+        }
+        if (!this.state.progress.roseMemories.includes(planet)) {
+          this.state.progress = addRoseMemory(this.state.progress, planet);
+          this.audio.success();
+          this.bursts.emit(effectPos, '#ffe0a2', 52, 3.0);
+          this.saveGame();
+          this.refreshHud(true);
+          this.startDialogue(MERCHANT_COMPLETE, () => {
+            this.refreshHud(true);
+            this.showToast('星忆 · 有些东西不能被装进瓶子');
+            this.openStarMap();
+          });
+          return;
+        }
+        this.startDialogue(MERCHANT_AFTER, () => this.refreshHud(true));
+        return;
+      }
+      if (target.id.startsWith('jar-')) {
+        const index = Number(target.id.slice(4));
+        if (
+          !this.state.progress.merchant.met ||
+          index !== this.state.progress.merchant.counted ||
+          index >= MERCHANT_TARGET
+        ) {
+          return;
+        }
+        this.state.progress = {
+          ...this.state.progress,
+          merchant: { ...this.state.progress.merchant, counted: index + 1 },
+        };
+        this.audio.chime(640 + index * 80, 0.035, 1.3);
+        this.bursts.emit(effectPos, '#ffe7a8', 30, 2.0);
+        this.saveGame();
+        this.refreshHud(true);
+        this.startDialogue(MERCHANT_COUNT_LINES[index], () => this.refreshHud(true));
+      }
+      return;
+    }
+
+    if (planet === 'king') {
+      if (target.kind === 'king') {
+        const commands = this.state.progress.king.commands;
+        if (commands === 0) {
+          this.state.progress = {
+            ...this.state.progress,
+            king: { met: true, commands: 1 },
+          };
+          this.audio.chime(480, 0.035, 1.6);
+          this.saveGame();
+          this.refreshHud(true);
+          this.startDialogue(KING_MEET, () => this.refreshHud(true));
+          return;
+        }
+        if (commands === 1) {
+          this.startDialogue(
+            [{ speaker: '国王', text: '去，问问太阳什么时候落下。它总是比我更懂时间。' }],
+            () => this.refreshHud(true),
+          );
+          return;
+        }
+        if (commands === 2) {
+          this.state.progress = {
+            ...this.state.progress,
+            king: { met: true, commands: 3 },
+          };
+          this.state.progress = addRoseMemory(this.state.progress, planet);
+          this.audio.success();
+          this.bursts.emit(effectPos, '#e5bb6f', 56, 3.2);
+          this.saveGame();
+          this.refreshHud(true);
+          this.startDialogue(KING_COMPLETE, () => {
+            this.refreshHud(true);
+            this.showToast('星忆 · 放一个人走，也是一种权力');
+            this.openStarMap();
+          });
+          return;
+        }
+        this.startDialogue(KING_AFTER, () => this.refreshHud(true));
+        return;
+      }
+      if (target.id === 'sundial') {
+        if (this.state.progress.king.commands !== 1) return;
+        this.state.progress = {
+          ...this.state.progress,
+          king: { ...this.state.progress.king, commands: 2 },
+        };
+        this.audio.chime(420, 0.03, 1.6);
+        this.bursts.emit(effectPos, '#e5bb6f', 26, 2.2);
+        this.saveGame();
+        this.refreshHud(true);
+        this.startDialogue(KING_SUNDIAL, () => {
+          this.refreshHud(true);
+          this.showToast('回到国王面前，完成最后一次接见。');
+        });
+      }
+      return;
     }
   }
 
@@ -752,6 +1256,15 @@ export class Game {
     this.photo = false;
     this.cameraMode = 'ending';
     this.endingElapsed = 0;
+    if (this.activePlanet === 'b612') {
+      const roseDir = PLACES.rose.dir;
+      const { east } = tangentBasis(roseDir);
+      this.playerDir.copy(roseDir).addScaledVector(east, 0.13).normalize();
+      this.facing.copy(roseDir).sub(this.playerDir).projectOnPlane(this.playerDir).normalize();
+      this.playerPos.copy(surfacePointAt(this.playerDir, 0.02));
+      this.prince.setTransform(this.playerPos, this.playerDir, this.facing);
+      this.cameraInitialized = false;
+    }
     this.refreshHud(true);
     this.hud.update({ phase: 'ending', prompt: null, dialogue: null, photo: false });
     this.saveGame();
@@ -777,8 +1290,8 @@ export class Game {
       }
       if (this.overlay) {
         const action = this.hud.hitTest(event.x, event.y);
-        if (action === 'closeOverlay' || action === 'helpCloseX') this.toggleOverlay(null);
-        else if (!action) this.toggleOverlay(null);
+        if (action) this.handleAction(action);
+        else this.toggleOverlay(null);
         return;
       }
       if (this.phase === 'dialogue') {
@@ -866,7 +1379,7 @@ export class Game {
   private handleKey(input: { type: 'down' | 'up'; key: string; repeat: boolean }): void {
     const key = input.key.toLowerCase();
     if (key === 'm' && input.type === 'down' && !input.repeat) {
-      this.toggleSound();
+      if (this.phase === 'playing') this.openStarMap();
       return;
     }
     if (key === 'p' && input.type === 'down' && !input.repeat) {
@@ -923,23 +1436,31 @@ export class Game {
   }
 
   private jump(): void {
-    if (!this.grounded || this.phase !== 'playing' || this.overlay || this.photo) return;
+    if (!this.grounded || this.phase !== 'playing' || this.overlay || this.photo || this.travel) return;
     this.verticalVelocity = 4.6;
     this.grounded = false;
     this.audio.chime(392, 0.016, 0.35);
   }
 
   private toggleOverlay(overlay: HudOverlay): void {
-    if (this.phase === 'title' || this.phase === 'ending') return;
+    if (this.phase === 'title' || this.phase === 'ending' || this.travel) return;
+    if (overlay === 'map' && !this.state.progress.travelUnlocked) {
+      this.showToast('先替玫瑰把四束星光带回来。');
+      return;
+    }
     this.overlay = overlay === this.overlay ? null : overlay;
-    this.hud.update({ overlay: this.overlay });
+    this.hud.update({
+      overlay: this.overlay,
+      map: this.state.progress.travelUnlocked ? this.mapView() : null,
+      prompt: null,
+    });
     if (overlay) this.stopJoystick();
     this.updatePromptHud(true);
     this.audio.ui();
   }
 
   private togglePhoto(): void {
-    if (this.phase !== 'playing' || this.overlay) return;
+    if (this.phase !== 'playing' || this.overlay || this.travel) return;
     this.photo = !this.photo;
     this.hud.update({ photo: this.photo, prompt: null });
     if (!this.photo) {
@@ -988,6 +1509,9 @@ export class Game {
       case 'journal':
         this.toggleOverlay('journal');
         break;
+      case 'map':
+        this.openStarMap();
+        break;
       case 'camera':
         this.togglePhoto();
         break;
@@ -1014,6 +1538,11 @@ export class Game {
         this.capturePostcard();
         break;
       default:
+        if (action.startsWith('travel:')) {
+          const target = action.slice('travel:'.length) as PlanetId;
+          if (target === this.activePlanet) this.toggleOverlay(null);
+          else this.startTravel(target);
+        }
         break;
     }
   }
@@ -1036,9 +1565,9 @@ export class Game {
 
   private update(dt: number, now: number): void {
     this.time = now;
-    const timeFlows = this.phase === 'playing' && !this.overlay && !this.photo;
+    if (this.travel) this.updateTravel(dt);
+    const timeFlows = this.phase === 'playing' && !this.overlay && !this.photo && !this.travel;
     if (timeFlows) {
-      this.state.timeOfDay = (this.state.timeOfDay + dt / DAY_LENGTH_SECONDS) % 1;
       this.state.playSeconds += dt;
       this.autosaveTimer += dt;
       if (this.autosaveTimer > 5) {
@@ -1046,20 +1575,28 @@ export class Game {
         this.saveGame();
       }
     }
-    const skyTime = this.phase === 'title' ? this.titleTime : this.state.timeOfDay;
+    if (timeFlows && this.activePlanet === 'b612') {
+      this.state.timeOfDay = (this.state.timeOfDay + dt / DAY_LENGTH_SECONDS) % 1;
+    }
+    const skyTime = this.phase === 'title' ? this.titleTime : this.activeClock();
     this.sky.update(dt, skyTime, now, this.quality);
     this.nightAmount = this.sky.currentNight;
     const fillDir = this.camera.position.clone().sub(this.playerPos).normalize();
     this.fillLight.position.copy(this.playerPos).addScaledVector(fillDir, 18).addScaledVector(this.playerDir, 7);
     this.fillLight.target.position.copy(this.playerPos);
     this.fillLight.intensity = 0.3 + (1 - this.nightAmount) * 0.48;
-    this.planet.update(dt, now, this.sky.sunDirection, this.sky.horizonColor, this.nightAmount);
-    this.fireflies.update(dt, now, this.nightAmount);
-    this.petals.update(dt, now);
-    this.mist.update(now, this.nightAmount);
+    if (this.activePlanet === 'b612') {
+      this.planet.update(dt, now, this.sky.sunDirection, this.sky.horizonColor, this.nightAmount);
+      this.fireflies.update(dt, now, this.nightAmount);
+      this.petals.update(dt, now);
+      this.mist.update(now, this.nightAmount);
+      this.landmarks.update(dt, now, this.state.progress, this.nightAmount > 0.55);
+      this.updateFox(dt);
+    } else {
+      this.storyPlanet?.update(dt, now, this.state.progress, this.nightAmount > 0.55, this.playerDir, this.facing);
+      this.updateSpaceFox(dt);
+    }
     this.bursts.update(dt);
-    this.landmarks.update(dt, now, this.state.progress, this.nightAmount > 0.55);
-    this.updateFox(dt);
     this.audio.setNight(this.nightAmount);
     this.audio.update(dt, this.nightAmount);
 
@@ -1072,25 +1609,29 @@ export class Game {
       this.messageFrameStats(dt);
     } else {
       this.cameraMode = 'play';
-      if (this.phase === 'playing' && !this.overlay && !this.photo) {
+      if (this.phase === 'playing' && !this.overlay && !this.photo && !this.travel) {
         this.updatePlayer(dt);
         this.updatePromptHud(false);
       } else {
         this.speed *= Math.exp(-dt * 10);
+        this.prince.setTransform(this.playerPos, this.playerDir, this.facing);
         this.prince.update(dt, now, 0, this.altitude > 0.02 ? 1 : 0, false);
       }
       if (this.phase === 'playing' && !this.overlay) {
-        const minute = Math.floor(hourOfState(this.state.timeOfDay) * 60);
+        const minute = Math.floor(hourOfState(this.activeClock()) * 60);
         if (minute !== this.lastMinute) {
           this.lastMinute = minute;
-          this.hud.update({ clock: formatClock(this.state.timeOfDay), segment: daySegment(this.state.timeOfDay) });
+          this.hud.update({
+            clock: formatClock(this.activeClock()),
+            segment: daySegment(this.activeClock()),
+          });
         }
         const night = this.nightAmount > 0.55;
         if (night !== this.lastNight) {
           this.lastNight = night;
           this.refreshHud(true);
           this.updatePromptHud(true);
-          if (night) this.showToast('天色暗了。山脊上的灯，在等一个人。');
+          if (night && this.activePlanet === 'b612') this.showToast('天色暗了。山脊上的灯，在等一个人。');
         }
       }
       this.messageFrameStats(dt);
@@ -1129,9 +1670,10 @@ export class Game {
     this.speed += (targetSpeed - this.speed) * (1 - Math.exp(-dt * 9));
 
     if (moving && this.speed > 0.06) {
-      const step = (this.speed * dt) / PLANET_RADIUS;
+      const stepRadius = this.activePlanet === 'b612' ? PLANET_RADIUS : this.storyPlanet?.radius ?? PLANET_RADIUS;
+      const step = (this.speed * dt) / stepRadius;
       const nextDir = this.playerDir.clone().addScaledVector(moveDirection, step).normalize();
-      if (!isPondWater(nextDir)) {
+      if (!this.activeBlocked(nextDir)) {
         this.playerDir.copy(nextDir);
       } else {
         this.speed *= 0.35;
@@ -1165,10 +1707,40 @@ export class Game {
       this.altitude = 0;
     }
 
-    const groundRadius = surfaceRadiusAt(this.playerDir);
+    const groundRadius = this.activeSurfaceRadiusAt(this.playerDir);
     this.playerPos.copy(this.playerDir).multiplyScalar(groundRadius + this.altitude + 0.02);
     this.prince.setTransform(this.playerPos, this.playerDir, this.facing);
     this.prince.update(dt, this.time, this.speed, this.grounded ? 0 : 1, moving);
+  }
+
+  private updateSpaceFox(dt: number): void {
+    if (this.activePlanet === 'b612' || !this.state.progress.fox || !this.storyPlanet) {
+      this.spaceFox.group.visible = false;
+      this.spaceFoxTarget.marker.setVisible(false);
+      return;
+    }
+    this.spaceFox.group.visible = true;
+    const radius = this.storyPlanet.radius;
+    const toward = this.facing.clone().normalize();
+    const side = new Vector3().crossVectors(toward, this.playerDir).normalize();
+    const followOffset = toward.clone().multiplyScalar(-0.72 / radius).addScaledVector(side, 0.4 / radius);
+    const targetDir = this.playerDir.clone().add(followOffset).normalize();
+    const distanceAngle = Math.acos(clamp(targetDir.dot(this.spaceFoxDir), -1, 1));
+    if (distanceAngle > 0.01) {
+      this.spaceFoxDir.lerp(targetDir, 1 - Math.exp(-dt * 3.4)).normalize();
+    }
+    const moveDir = this.spaceFoxDir.clone().sub(this.playerDir).projectOnPlane(this.spaceFoxDir);
+    if (moveDir.lengthSq() > 0.0001) {
+      this.spaceFoxFacing.lerp(moveDir.normalize(), 1 - Math.exp(-dt * 6)).projectOnPlane(this.spaceFoxDir).normalize();
+    }
+    const pos = this.storyPlanet.surfacePointAt(this.spaceFoxDir, 0.02);
+    characterOrient(this.spaceFox.group, pos, this.spaceFoxDir, this.spaceFoxFacing);
+    this.spaceFox.update(dt, this.time, this.speed > 0.2);
+    const hasMemory = this.state.progress.foxMemories.includes(this.activePlanet as Exclude<PlanetId, 'b612'>);
+    const canRemember = chapterCompleted(this.state.progress, this.activePlanet) && !hasMemory;
+    this.spaceFoxTarget.active = canRemember;
+    this.spaceFoxTarget.marker.setVisible(canRemember);
+    this.spaceFoxTarget.marker.update(dt, this.time, false);
   }
 
   private updateFox(dt: number): void {
@@ -1209,17 +1781,17 @@ export class Game {
     }
     if (this.cameraMode === 'ending') {
       const roseDir = PLACES.rose.dir;
-      const { north, east } = tangentBasis(roseDir);
-      const angle = this.endingElapsed * 0.075 + 0.4;
-      const tangent = north.clone().multiplyScalar(Math.cos(angle)).addScaledVector(east, Math.sin(angle)).normalize();
-      const center = surfacePointAt(roseDir, 0.7);
+      const approach = PLACES.start.dir.clone().sub(roseDir).projectOnPlane(roseDir).normalize();
+      const sway = new Vector3().crossVectors(approach, roseDir).normalize();
+      const center = surfacePointAt(roseDir, 1.15);
       const desired = center
         .clone()
-        .addScaledVector(roseDir, 4.0 + Math.sin(this.endingElapsed * 0.2) * 0.6)
-        .addScaledVector(tangent, 7.4);
-      this.camera.position.lerp(desired, 1 - Math.exp(-dt * 1.3));
+        .addScaledVector(roseDir, 2.4 + Math.sin(this.endingElapsed * 0.18) * 0.35)
+        .addScaledVector(approach, 4.7)
+        .addScaledVector(sway, 2.6 + Math.sin(this.endingElapsed * 0.12) * 0.6);
+      this.camera.position.lerp(desired, 1 - Math.exp(-dt * 1.2));
       this.camera.up.lerp(roseDir, 1 - Math.exp(-dt * 1.3)).normalize();
-      const look = center.clone().addScaledVector(roseDir, 0.9);
+      const look = center.clone().addScaledVector(roseDir, 0.15);
       this.cameraLook.lerp(look, 1 - Math.exp(-dt * 2.2));
       this.camera.lookAt(this.cameraLook);
       return;
@@ -1235,7 +1807,7 @@ export class Game {
       .addScaledVector(up, orbitHeight)
       .addScaledVector(forward, -orbitBack);
     const desiredLen = desired.length();
-    const minLen = surfaceRadiusAt(desired.clone().normalize()) + 0.65;
+    const minLen = this.activeSurfaceRadiusAt(desired.clone().normalize()) + 0.65;
     if (desiredLen < minLen) desired.setLength(minLen);
 
     const lambda = this.transition > 0 ? 1.8 : 7.2;
@@ -1344,8 +1916,26 @@ export class Game {
     return this.initialized;
   }
 
-  getSnapshot(): { phase: Phase; progress: ReturnType<typeof createProgress>; fps: number; quality: string } {
-    return { phase: this.phase, progress: this.state.progress, fps: this.fps, quality: this.quality };
+  getSnapshot(): {
+    phase: Phase;
+    progress: ReturnType<typeof createProgress>;
+    fps: number;
+    quality: string;
+    planet: PlanetId;
+    travel: PlanetId | null;
+    memories: number;
+    foxMemories: number;
+  } {
+    return {
+      phase: this.phase,
+      progress: this.state.progress,
+      fps: this.fps,
+      quality: this.quality,
+      planet: this.activePlanet,
+      travel: this.travel?.target ?? null,
+      memories: this.state.progress.roseMemories.length,
+      foxMemories: this.state.progress.foxMemories.length,
+    };
   }
 }
 

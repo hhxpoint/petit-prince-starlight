@@ -61,26 +61,35 @@ for (let i = 0; i < 2; i++) {
 const endingStart = await page.evaluate(() => {
   const g = window.__STARLIGHT__.game;
   g.state.progress = {
+    ...g.state.progress,
     water: 3,
     baobabs: 5,
     vents: 2,
     lamp: true,
     fox: true,
+    b612Complete: true,
+    travelUnlocked: true,
+    lamplighter: { met: true, lit: true },
+    merchant: { met: true, counted: 3 },
+    king: { met: true, commands: 3 },
+    roseMemories: ['lamplighter', 'merchant', 'king'],
+    foxMemories: ['lamplighter'],
     finished: false,
   };
   g.landmarks.update(0, g.time, g.state.progress, true);
   g.refreshHud(true);
   g.updatePromptHud(true);
-  return { phase: g.phase, water: g.state.progress.water, canFinish: true };
+  return { phase: g.phase, water: g.state.progress.water, memories: g.state.progress.roseMemories.length };
 });
-check('all wishes can be assembled', endingStart.phase === 'playing', JSON.stringify(endingStart));
+check('all wishes and memories can be assembled', endingStart.phase === 'playing' && endingStart.memories === 3, JSON.stringify(endingStart));
 
 await page.keyboard.press('e');
 await page.waitForTimeout(800);
 s = await snapshot();
 check('final rose interaction starts the ending dialogue', s.phase === 'dialogue', s.phase);
 
-for (let i = 0; i < 6; i++) {
+for (let i = 0; i < 14; i++) {
+  if ((await snapshot()).phase === 'ending') break;
   await page.keyboard.press('Space');
   await page.waitForTimeout(220);
 }
@@ -91,7 +100,7 @@ check('journey marked finished', s.progress.finished === true, JSON.stringify(s.
 
 fs.mkdirSync('artifacts', { recursive: true });
 await page.screenshot({ path: 'artifacts/ending.png' });
-const saved = await page.evaluate(() => localStorage.getItem('petit-prince-starlight.save.v2'));
+const saved = await page.evaluate(() => localStorage.getItem('petit-prince-starlight.save.v3'));
 check('progress is saved', typeof saved === 'string' && saved.includes('"finished":true'), String(saved).slice(0, 120));
 
 console.log(JSON.stringify({ results, errors, saved: Boolean(saved) }, null, 2));

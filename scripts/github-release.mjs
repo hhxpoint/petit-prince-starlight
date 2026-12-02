@@ -1,9 +1,13 @@
 import fs from 'node:fs';
 
 const token = process.env.GH_TOKEN;
+if (!token) throw new Error('GH_TOKEN is required');
 const owner = 'hhxpoint';
 const repo = 'petit-prince-starlight';
-const sha = 'e3d31d2627e6176c6ff0f6c68df07019b5605773';
+const version = process.env.RELEASE_VERSION;
+const sha = process.env.RELEASE_SHA;
+if (!version || !sha) throw new Error('RELEASE_VERSION and RELEASE_SHA are required');
+const title = `小王子 · 星旅 ${version}`;
 const headers = {
   Authorization: `Bearer ${token}`,
   Accept: 'application/vnd.github+json',
@@ -31,8 +35,8 @@ const request = async (path, options = {}) => {
 const tag = await request('/git/tags', {
   method: 'POST',
   body: JSON.stringify({
-    tag: 'v0.1.0',
-    message: '小王子 · 星旅 v0.1.0',
+    tag: version,
+    message: title,
     object: sha,
     type: 'commit',
   }),
@@ -42,22 +46,20 @@ console.log('tag object', tag.sha);
 try {
   await request('/git/refs', {
     method: 'POST',
-    body: JSON.stringify({ ref: 'refs/tags/v0.1.0', sha: tag.sha }),
+    body: JSON.stringify({ ref: `refs/tags/${version}`, sha: tag.sha }),
   });
   console.log('tag ref created');
 } catch (error) {
   console.log('tag ref note:', error.message.slice(0, 200));
 }
 
-const body = fs
-  .readFileSync('docs/RELEASE_NOTES.md', 'utf8')
-  .trim();
+const body = fs.readFileSync('docs/RELEASE_NOTES.md', 'utf8').trim();
 const release = await request('/releases', {
   method: 'POST',
   body: JSON.stringify({
-    tag_name: 'v0.1.0',
+    tag_name: version,
     target_commitish: sha,
-    name: '小王子 · 星旅 v0.1.0',
+    name: title,
     body,
     draft: false,
     prerelease: false,

@@ -111,8 +111,15 @@ export class WebPlatform implements GamePlatform {
 
   setLoading(visible: boolean): void {
     if (!this.loadingElement) return;
-    if (visible) this.loadingElement.classList.remove('hidden');
-    else this.loadingElement.classList.add('hidden');
+    if (visible) {
+      this.loadingElement.classList.remove('hidden');
+      this.loadingElement.style.display = 'flex';
+    } else {
+      this.loadingElement.classList.add('hidden');
+      // Some embedded browsers keep the transitioned overlay composited after
+      // `visibility:hidden`; removing it from layout is deterministic and cheap.
+      this.loadingElement.style.display = 'none';
+    }
   }
 
   private attach(): void {

@@ -35,9 +35,10 @@ src/
   core/                   math, noise, rng, canvas, audio
   game/
     game.ts               主状态机（标题/游玩/对话/结尾）
-    progress.ts           任务、时间、星光、HUD 数据
+    progress.ts           任务、时间、星光、星忆、HUD 数据
+    planets.ts            四星球元数据、章节任务、固定签名光
     narrative.ts          原创叙事文本
-    save.ts               localStorage / wx storage 兼容存档
+    save.ts               v3 存档 + v2 迁移
   world/
     layout.ts             B-612 的地标经纬度、球面工具
     terrain.ts            高度场、地形网格、顶点色、路径条带
@@ -45,6 +46,8 @@ src/
     sky.ts                天空 shader、星星、云、太阳/补光
     landmarks.ts          玫瑰、火山、猴面包树、灯、狐狸、瞭望台
     characters.ts         小王子、狐狸、围巾、身体动画
+    storyPlanet.ts        三颗故事星球的程序化地形、地标、NPC、灯光
+    storyCharacters.ts    守灯人、商人、国王
     particles.ts          萤火虫、花瓣、粒子爆发、池雾
     materials.ts          色板、toon ramp、轮廓、材质工厂
     textures.ts           程序化 CanvasTexture
@@ -81,20 +84,33 @@ nextDir = normalize(dir + tangent * (speed * dt / R))
 ```
 title ──开始/继续──▶ playing ──E/触摸──▶ dialogue ──最后一行──▶ playing
    │                     │                                   │
-   │                     └────────── 四束星光 + 玫瑰 ──────▶ ending
+   │                     ├── M / 星图图标 ──▶ map ──选择──▶ travel ──▶ playing (new planet)
+   │                     │
+   │                     └── 四束星光 + 玫瑰 ──▶ 星图 ──▶ 三颗星球 ──▶ 终章
    └────────────────────────────── 载入已通关存档 ──────────▶ ending
 ```
 
-- `playing` 内还有 `overlay: help|journal` 与 `photo` 两个非阻塞子状态。
-- 对话会冻结玩家移动与时间，但保留环境动画与相机。
-- 结尾把相机切换到环绕玫瑰的镜头；HUD 淡入结局卡。
+- `playing` 内还有 `overlay: help|journal|map`、`photo` 与 `travel` 三个非阻塞/半阻塞子状态。
+- 对话会冻结玩家移动与时间（B-612），但保留环境动画与相机。
+- 星图旅行是 2.15 秒的黑场星流：0.52 处切换星球，结束时播放抵达对白。
+- 结尾把相机切换到玫瑰侧前方的镜头，文本在左，玫瑰/小王子/狐狸同框。
 - 任务状态是纯数据，所有推进函数返回新对象，便于存档与测试。
+
+## 4.1 多星球运行时
+
+- **B-612** 继续使用 `PlanetWorld + Landmarks`（完整关卡、池塘、火山、昼夜）。
+- **三颗故事星球** 使用 `StoryPlanet`：同构的球面地形、低多边形植被、主题地标、一个 NPC、2–3 个可交互目标。
+- `Game.enterPlanet(id)` 切换可见 group、玩家起点、天空时间、狐狸/粒子/HUD；一次只保留一个 story group。
+- `Game.activeSurfaceRadiusAt / activeNormalAt / activeBlocked / activeTargets` 把 B-612 与故事星球统一到同一套移动、相机和交互接口。
+- 星忆、章节状态、当前星球都进入 `GameState`；`fox` 同行由 `spaceFox` 单独管理。
+- `chapterTasks / chapterObjective / resourceFor` 让 HUD 不需要知道具体星球实现。
 
 ## 5. 存档
 
-- Key: `petit-prince-starlight.save.v2`。
-- 保存：进度、时间、游玩秒数、访问点、设置、是否看过开场。
-- 每 5 秒自动保存，任务完成/进入结尾/切换设置时立即保存。
+- Key: `petit-prince-starlight.save.v3`；读取时回退到 v2 key 并迁移。
+- 保存：当前星球、B-612 进度、三章进度、星忆/狐狸记忆、时间、游玩秒数、访问点、设置、是否看过开场。
+- v2 迁移：旧 `finished` 存档视为“B-612 已完成、星图已解锁”，`finished` 重置为 false，让老玩家可以继续新章节。
+- 每 5 秒自动保存，任务完成/进入结尾/切换设置/旅行时立即保存。
 - 读取使用 `sanitizeState` 对所有字段 clamp / 类型校验；坏档回退到默认。
 - 微信使用 `wx.getStorageSync/setStorageSync`；Web 使用 localStorage（异常时静默降级）。
 
