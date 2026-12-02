@@ -1,0 +1,72 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Test
+        run: npm test
+
+      - name: Build web and WeChat
+        run: |
+          npm run build
+          npm run build:wechat
+
+      - name: Zip web
+        shell: pwsh
+        run: Compress-Archive -Path dist\* -DestinationPath "PetitPrince-Starlight-${{ github.ref_name }}-web.zip"
+
+      - name: Zip WeChat
+        shell: pwsh
+        run: Compress-Archive -Path dist-wechat\* -DestinationPath "PetitPrince-Starlight-${{ github.ref_name }}-wechat.zip"
+
+      - name: Package Windows portable
+        run: npx electron-builder --win portable --x64
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: 小王子 · 星旅 ${{ github.ref_name }}
+          draft: false
+          prerelease: false
+          fail_on_unmatched_files: true
+          body: |
+            ## 小王子 · 星旅 ${{ github.ref_name }}
+
+            一颗很小的星球，一条完整的心愿链，一个可以慢慢走完的黄昏。
+
+            ### 下载
+            - **Windows 便携版**：`PetitPrince-Starlight-*-x64.exe`（无需安装；暂未签名）
+            - **Web**：`*-web.zip`，解压后 `index.html` 需通过本地静态服务器打开；或直接玩 GitHub Pages
+            - **微信小游戏**：`*-wechat.zip`，导入微信开发者工具，替换 AppID 后真机预览
+
+            ### 操作
+            - Web/桌面：WASD 行走，鼠标拖动环顾，Space 跳，E 互动，P 留影，Esc 帮助
+            - 触摸：左下摇杆，右下跳，底部互动提示
+
+            详见仓库 README 与 docs/WECHAT.md。
+
+            > 非官方原创改编；不含官方插画/电影素材。详见 NOTICE.md。
+          files: |
+            PetitPrince-Starlight-${{ github.ref_name }}-web.zip
+            PetitPrince-Starlight-${{ github.ref_name }}-wechat.zip
+            release/PetitPrince-Starlight-*-x64.exe

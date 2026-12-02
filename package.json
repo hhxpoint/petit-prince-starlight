@@ -1,0 +1,73 @@
+{
+  "name": "petit-prince-starlight",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "小王子 · 星旅 — a hand-painted 3D planet fable for web, WeChat mini game and desktop.",
+  "license": "MIT",
+  "author": "hhxpoint",
+  "homepage": "https://github.com/hhxpoint/petit-prince-starlight",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/hhxpoint/petit-prince-starlight.git"
+  },
+  "main": "desktop/main.cjs",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:mini": "npm run build:wechat && node scripts/mini-smoke.mjs",
+    "build:wechat": "node scripts/build-wechat.mjs",
+    "build:all": "npm run build && npm run build:wechat",
+    "desktop": "electron desktop/main.cjs",
+    "package:desktop": "npm run build && electron-builder --win portable --x64",
+    "check": "npm run test && npm run build && npm run build:wechat"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@types/three": "^0.170.0",
+    "electron": "^33.4.11",
+    "electron-builder": "^25.1.8",
+    "playwright-core": "^1.49.1",
+    "three": "^0.170.0",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.7",
+    "vitest": "^2.1.8"
+  },
+  "build": {
+    "appId": "com.hhxpoint.petitprincestarlight",
+    "productName": "Petit Prince Starlight",
+    "copyright": "Copyright © 2026 hhxpoint",
+    "asar": true,
+    "npmRebuild": false,
+    "compression": "normal",
+    "directories": {
+      "output": "release",
+      "buildResources": "desktop/resources"
+    },
+    "files": [
+      "dist/**/*",
+      "desktop/main.cjs",
+      "desktop/resources/icon.png",
+      "package.json"
+    ],
+    "win": {
+      "icon": "desktop/resources/icon.ico",
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "PetitPrince-Starlight-${version}-${arch}.${ext}"
+    },
+    "portable": {
+      "requestExecutionLevel": "user",
+      "artifactName": "PetitPrince-Starlight-${version}-${arch}.${ext}"
+    }
+  }
+}
