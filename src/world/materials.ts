@@ -125,8 +125,7 @@ export const disposeMaterial = (material: Material): void => {
 
 export const qualityTier = (mode: QualityMode, isTouch: boolean, dpr: number): 'high' | 'balanced' | 'low' => {
   if (mode === 'high' || mode === 'balanced' || mode === 'low') return mode;
-  if (isTouch) return 'balanced';
-  return dpr > 2 ? 'balanced' : 'high';
+  return 'balanced';
 };
 
 export const isWebGL2 = (gl: WebGLRenderingContext | WebGL2RenderingContext): boolean =>

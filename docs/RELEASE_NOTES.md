@@ -1,12 +1,20 @@
-# 小王子 · 星旅 v0.1.0
+# 小王子 · 星旅 v0.1.1
 
 一颗很小的星球，一条完整的心愿链，一个可以慢慢走完的黄昏。
 
 ## 下载
 
-- **Windows 便携版**：`PetitPrince-Starlight-0.1.0-x64.exe`（无需安装；暂未签名，SmartScreen 可能提示未知发布者）
-- **Web**：`PetitPrince-Starlight-v0.1.0-web.zip`，解压后通过任意静态服务器打开；也可以直接玩 GitHub Pages
-- **微信小游戏**：`PetitPrince-Starlight-v0.1.0-wechat.zip`，导入微信开发者工具，替换 AppID 后真机预览
+- **Windows 便携版**：`PetitPrince-Starlight-0.1.1-x64.exe`（无需安装；暂未签名，SmartScreen 可能提示未知发布者）
+- **Web**：`PetitPrince-Starlight-v0.1.1-web.zip`，解压后通过任意静态服务器打开；也可以直接玩 GitHub Pages
+- **微信小游戏**：`PetitPrince-Starlight-v0.1.1-wechat.zip`，导入微信开发者工具，替换 AppID 后真机预览
+
+## 0.1.1 改进
+
+- 自动画质按设备/GPU 一次性选择，避免局内降档与画面跳变；集成显卡/移动端默认流畅。
+- 帮助面板内可随时切换高/均衡/流畅画质。
+- 标题改为星空序章，正式旅程从黄昏开始。
+- 触屏任务卡、摇杆、互动提示与帮助文案重做。
+- 修正开场时间查询、玫瑰交互半径与若干构图/灯光问题。
 
 ## 玩法
 
@@ -14,14 +22,6 @@
 - 触摸：左下摇杆，右下跳，底部提示互动
 
 没有失败、倒计时或资源耗尽。浇三次水、拔五株猴面包树幼苗、清理两座火山、入夜点灯，然后把四束星光交给玫瑰。
-
-## 校验值
-
-```text
-fbd3bbc950802f175ba2500b254dfaa87a09f425519f1aa2240061b1d53302cb  PetitPrince-Starlight-0.1.0-x64.exe
-bce3c3754bfd9c78edb72799a78a335e865a3f84e688e39372de64e585132ebe  PetitPrince-Starlight-v0.1.0-web.zip
-37f0dfa4329cdc01acb801df0bd260f0a2427949d7be75f7e14888b7c80f795b  PetitPrince-Starlight-v0.1.0-wechat.zip
-```
 
 ## 说明
 

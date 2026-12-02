@@ -5,7 +5,7 @@ const token = process.env.GH_TOKEN;
 if (!token) throw new Error('GH_TOKEN is required');
 const owner = 'hhxpoint';
 const repo = 'petit-prince-starlight';
-const message = 'feat: 小王子·星旅 0.1.0 — 可玩的 3D 星球垂直切片';
+const message = 'feat: v0.1.1 — 流畅优先的自动画质与触屏修订';
 
 const api = `https://api.github.com/repos/${owner}/${repo}`;
 const headers = {

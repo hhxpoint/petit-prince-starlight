@@ -120,6 +120,7 @@ export class Game {
   private photo = false;
   private qualityMode: QualityMode = 'auto';
   private quality: 'high' | 'balanced' | 'low' = 'high';
+  private resolvedAutoQuality: 'balanced' | 'low' = 'balanced';
   private hasSave = false;
   private started = false;
 
@@ -167,7 +168,6 @@ export class Game {
   private frameAccumulator = 0;
   private frameCount = 0;
   private fps = 60;
-  private qualityWarned = false;
 
   private endingElapsed = 0;
   private readonly titleTime = 0.9;
@@ -217,6 +217,14 @@ export class Game {
     if (!this.renderer.capabilities.isWebGL2) {
       this.qualityMode = 'low';
       this.quality = 'low';
+    }
+    if (this.qualityMode === 'auto') {
+      const gl = this.renderer.getContext();
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      const gpu = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : '';
+      const weak = this.platform.isTouch || /intel|mali|adreno|powervr|apple|swiftshader|software|llvmpipe/i.test(gpu);
+      this.resolvedAutoQuality = weak ? 'low' : 'balanced';
+      this.quality = this.resolvedAutoQuality;
     }
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.toneMapping = ACESFilmicToneMapping;
@@ -364,7 +372,9 @@ export class Game {
 
   private applyQuality(mode: QualityMode, rebuildPost = true): void {
     this.qualityMode = mode;
-    this.quality = qualityTier(mode, this.platform.isTouch, this.platform.pixelRatio);
+    this.quality = mode === 'auto'
+      ? this.resolvedAutoQuality
+      : qualityTier(mode, this.platform.isTouch, this.platform.pixelRatio);
     const viewport = this.platform.viewport();
     this.renderer.shadowMap.enabled = this.quality !== 'low';
     this.sky.setQuality(this.quality);
@@ -1091,7 +1101,6 @@ export class Game {
     this.post.updateState(now, this.nightAmount, this.state.settings.grain);
     if (this.phase !== 'title' && this.transition > 0) this.transition -= dt;
     if (!this.initialized) this.initialized = true;
-    this.updateAdaptiveQuality(dt);
     (this.canvas as unknown as { classList?: DOMTokenList }).classList?.toggle('playing', this.phase === 'playing' && !this.overlay && !this.photo);
   }
 
@@ -1258,16 +1267,6 @@ export class Game {
       this.fps = this.frameCount / this.frameAccumulator;
       this.frameAccumulator = 0;
       this.frameCount = 0;
-    }
-  }
-
-  private updateAdaptiveQuality(_dt: number): void {
-    if (this.qualityMode !== 'auto' || this.quality === 'low' || this.qualityWarned) return;
-    if (this.fps < 32 && this.state.playSeconds > 12) {
-      this.qualityWarned = true;
-      this.quality = 'low';
-      this.applyQuality('low', true);
-      this.showToast('已为你切换到更流畅的画面。');
     }
   }
 

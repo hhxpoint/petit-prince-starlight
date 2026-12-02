@@ -134,7 +134,7 @@ WebGLRenderer (ACES, sRGB)
 - 地形单一 mesh；低/中/高三档细分。
 - 草地 wind 用 `onBeforeCompile` 的顶点扰动，不重建几何。
 - 阴影只在有意义的档位开启；UI 的 Canvas 重绘有 12ms 上限。
-- 自动降档：auto 模式下 fps < 32 持续 12s，切到 low。
+- 自动档由平台与 GPU 检测决定：移动/集成显卡优先 low，独显 balanced；用户可随时手选 high/balanced/low。
 
 ## 9. 测试
 

@@ -993,6 +993,7 @@ export class Hud {
     }
     this.text('没有失败。这是一颗很小的星球，所有路都会绕回来。', x + 36 * u, y + panelH - 70 * u, 11 * u, 'rgba(243,232,210,0.38)', 'left', 400);
     this.button('closeOverlay', x + panelW - 126 * u, y + panelH - 58 * u, 90 * u, 34 * u, '回到星球', false, true);
+    this.button('quality', x + 36 * u, y + panelH - 58 * u, 138 * u, 34 * u, `画质 · ${this.state.quality}`, false, true);
     this.region('helpCloseX', x + panelW - 58 * u, y + 18 * u, 40 * u, 40 * u, 20);
     this.sansText('×', x + panelW - 38 * u, y + 45 * u, 20 * u, 'rgba(243,232,210,0.5)', 'center', 300);
   }
